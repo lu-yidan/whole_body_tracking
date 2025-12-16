@@ -1,4 +1,5 @@
 import os
+import torch
 
 from rsl_rl.env import VecEnv
 from rsl_rl.runners.on_policy_runner import OnPolicyRunner
@@ -27,6 +28,8 @@ class MotionOnPolicyRunner(OnPolicyRunner):
     ):
         super().__init__(env, train_cfg, log_dir, device)
         self.registry_name = registry_name
+        # rsl_rl>=0.4 removed obs_normalizer; fallback to identity if missing.
+        self.obs_normalizer = getattr(self, "obs_normalizer", None) or torch.nn.Identity()
 
     def save(self, path: str, infos=None):
         """Save the model and training information."""

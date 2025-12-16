@@ -137,6 +137,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # load previously trained model
     ppo_runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
     ppo_runner.load(resume_path)
+    # rsl_rl>=0.4 may not expose obs_normalizer; fall back to identity.
+    obs_normalizer = getattr(ppo_runner, "obs_normalizer", None) or torch.nn.Identity()
 
     # obtain the trained policy for inference
     policy = ppo_runner.get_inference_policy(device=env.unwrapped.device)
@@ -147,7 +149,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     export_motion_policy_as_onnx(
         env.unwrapped,
         ppo_runner.alg.policy,
-        normalizer=ppo_runner.obs_normalizer,
+        normalizer=obs_normalizer,
         path=export_model_dir,
         filename="policy.onnx",
     )
@@ -156,11 +158,20 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     obs, _ = env.get_observations()
     timestep = 0
     # simulate environment
+    num_envs = env.unwrapped.num_envs
     while simulation_app.is_running():
         # run everything in inference mode
         with torch.inference_mode():
             # agent stepping
             actions = policy(obs)
+            # unwrap tuple outputs from some policies
+            if isinstance(actions, tuple):
+                actions = actions[0]
+            # ensure shape = (num_envs, action_dim)
+            if actions.ndim == 1:
+                actions = actions.unsqueeze(0).expand(num_envs, -1)
+            elif actions.shape[0] != num_envs:
+                actions = actions.expand(num_envs, -1)
             # env stepping
             obs, _, _, _ = env.step(actions)
         if args_cli.video:
